@@ -176,7 +176,8 @@ def otel_records(payload):
                          record.get("attributes", [])}
                 name = record.get("eventName") or attrs.get("event.name") or record.get("body", {}).get("stringValue")
                 fields = ("skill.name", "skill.invocation_type", "conversation.id", "turn.id")
-                if name != "codex.skill_invocation" or not all(attrs.get(k) for k in fields):
+                if name != "codex.skill_invocation" or not all(
+                        isinstance(attrs.get(k), str) and attrs[k].strip() for k in fields):
                     continue
                 if attrs["skill.invocation_type"] not in ("explicit", "implicit"):
                     continue

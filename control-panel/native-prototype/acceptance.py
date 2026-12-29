@@ -173,16 +173,16 @@ class Acceptance:
             except (Blocked, OSError):
                 pass
 
-    def verify(self, evaluate, toolbar, events, allow_send, claim_send):
+    def verify(self, evaluate, toolbar, events, allow_send):
         panel = NativePanel(self.directory / "preferences", self.home, cli_executable=self.cli,
                             process_env=self.env, user_root=self.directory, name_references=True,
                             audit_enabled=events is not None)
         try:
-            self.verify_panel(evaluate, toolbar, events, allow_send, claim_send, panel)
+            self.verify_panel(evaluate, toolbar, events, allow_send, panel)
         finally:
             panel.close()
 
-    def verify_panel(self, evaluate, toolbar, events, allow_send, claim_send, panel):
+    def verify_panel(self, evaluate, toolbar, events, allow_send, panel):
         bound = []
         for index in (0, 1, 0):
             thread = self.threads[index]
@@ -202,13 +202,13 @@ class Acceptance:
             return
         if self.checks["draft"] != "verified":
             return
-        if not allow_send():
+        if not allow_send:
             self.checks["audit"] = "send-not-authorized"
             return
         if events is None:
             self.checks["audit"] = "collector-unavailable"
             return
-        self.verify_audit(evaluate, toolbar, panel, events, claim_send)
+        self.verify_audit(evaluate, toolbar, panel, events)
 
     def bind(self, evaluate, toolbar, panel, thread, project):
         deadline = monotonic() + 12
@@ -254,14 +254,11 @@ class Acceptance:
             return
         self.checks.update(draft="verified", draftMode="name", draftSkillConfirmed=True)
 
-    def verify_audit(self, evaluate, toolbar, panel, events, claim_send):
+    def verify_audit(self, evaluate, toolbar, panel, events):
         context = toolbar("getRequest")["context"]
         if (panel.identify(context) != panel.context or panel.thread != self.threads[0]
                 or not evaluate(editor_action("ready-to-send", self.draft))):
             self.checks["audit"] = "test-send-unavailable"
-            return
-        if not claim_send or not claim_send():
-            self.checks["audit"] = "test-send-already-attempted"
             return
         if not evaluate(editor_action("send", self.draft)):
             self.checks["audit"] = "test-send-unavailable"
