@@ -14,7 +14,6 @@ from tempfile import NamedTemporaryFile
 SCHEMA = 1
 CATEGORIES = ("Learning", "Development", "Research", "Office", "Design", "Management")
 MOUNT_ONLY = {"mount": True, "session": False, "draft": False, "audit": False}
-SEND_CONSENT = b"Personal Skills isolated Skill compatibility message v1\n"
 
 
 def local_root():
@@ -97,33 +96,30 @@ def acceptance_capabilities(evidence):
     return features
 
 
-def test_message_allowed(root):
+def observation_binding(binding, ui):
+    # Use the same presentation-only exception as the underlying mount receipt.
+    if not ui:
+        return binding
+    return {key: binding[key] for key in ("schema", "build", "package")} | ui
+
+
+def observation_verified(root, binding):
     try:
-        return (root / "allow-compatibility-test-message").read_bytes() == SEND_CONSENT
-    except OSError:
+        path = receipt_path(root, binding).with_suffix(".audit.json")
+        note = json.loads(path.read_text(encoding="utf-8"))
+        return (isinstance(note, dict) and note.get("identity") == binding
+                and note.get("source") == "codex.skill_invocation")
+    except (ValueError, OSError):
         return False
 
 
-def allow_test_message(root):
-    path = root / "allow-compatibility-test-message"
-    try:
-        with path.open("xb") as stream:
-            stream.write(SEND_CONSENT)
-    except FileExistsError:
-        if not test_message_allowed(root):
-            raise ValueError("隔离测试消息授权文件无效。")
-
-
-def claim_test_message(root, binding, *, explicit_retry=False):
-    if not test_message_allowed(root):
-        return False
-    package = sha256(binding["package"].encode("utf-8")).hexdigest()
-    try:
-        with (root / f"test-message-{package}.attempt").open("x", encoding="utf-8") as stream:
-            stream.write(binding["build"] + "\n")
-    except FileExistsError:
-        return explicit_retry
-    return True
+def save_observation(root, binding):
+    # Never change or fabricate the isolated diagnosis, even if it finishes concurrently.
+    if not directory_is_local(root.parent) or not directory_is_local(root):
+        raise ValueError("未找到诊断记录目录。")
+    write_receipt(receipt_path(root, binding).with_suffix(".audit.json"), {
+        "identity": binding, "at": datetime.now(timezone.utc).isoformat(), "source": "codex.skill_invocation",
+    })
 
 
 def ready(root):
@@ -136,17 +132,20 @@ def save_attempt(root, binding, evidence, *, register, ui_binding=None):
               "registered": bool(register and passed), "evidence": evidence}
     if record["registered"] and ui_binding:
         record["uiBinding"] = ui_binding
-    path = receipt_path(root, binding)
-    with NamedTemporaryFile(dir=root, prefix=".receipt-", suffix=".tmp", delete=False) as stream:
+    write_receipt(receipt_path(root, binding), record)
+    if passed:
+        (root / "ready").touch(exist_ok=True)
+    return record
+
+
+def write_receipt(path, record):
+    with NamedTemporaryFile(dir=path.parent, prefix=".receipt-", suffix=".tmp", delete=False) as stream:
         temp = Path(stream.name)
         stream.write(json.dumps(record, ensure_ascii=False, indent=2).encode("utf-8"))
     try:
         os.replace(temp, path)
     finally:
         temp.unlink(missing_ok=True)
-    if passed:
-        (root / "ready").touch(exist_ok=True)
-    return record
 
 
 def ensure_local_root(root):

@@ -1,5 +1,6 @@
 from contextlib import ExitStack, contextmanager, redirect_stdout
 from io import StringIO
+from http.client import HTTPConnection
 import json
 from pathlib import Path
 from socket import socket
@@ -149,7 +150,7 @@ class DailyAuditTests(unittest.TestCase):
 
         def launch(*args, **kwargs):
             if kwargs["daily"]:
-                self.assertIn(b"[otel]", profile_config.read_bytes())
+                self.assertEqual(b"[otel]" in profile_config.read_bytes(), expect_collector)
             else:
                 kwargs["prepare"]()
                 self.assertIn(b"[otel]", (root / "codex-home" / "config.toml").read_bytes())
@@ -159,10 +160,17 @@ class DailyAuditTests(unittest.TestCase):
               patch.object(loader.Path, "home", return_value=root),
               patch.object(loader, "launch_test_desktop", side_effect=launch)):
             with patch("runtime.collector", side_effect=collector):
-                for daily in (True, False):
-                    with self.subTest(daily=daily), self.assertRaisesRegex(loader.ProbeError, str(stop)):
+                for daily, observe, verified, binding, expect_collector in (
+                    (True, True, True, None, True), (False, False, True, None, True),
+                    (True, True, False, {"build": "test"}, True),
+                    (True, False, False, {"build": "test"}, False),
+                    (True, True, False, None, False),
+                ):
+                    with self.subTest(daily=daily, observe=observe, verified=verified, binding=binding), \
+                            self.assertRaisesRegex(loader.ProbeError, str(stop)):
                         loader.run(root, package={"path": "ChatGPT.exe", "build": "test"},
-                                   features={"audit": True}, integrated=True, daily=daily, observe_skills=daily)
+                                   features={"session": True, "draft": True, "audit": verified},
+                                   integrated=True, daily=daily, observe_skills=observe, observation_binding=binding)
         self.assertEqual(profile_config.read_bytes(), self.original)
 
     def test_interrupted_owned_configuration_is_replaced_and_removed_on_exit(self):
@@ -428,18 +436,108 @@ class AutoMountTests(unittest.TestCase):
                 self.assertEqual(tuple(features[key] for key in ("session", "draft", "audit")), expected)
                 self.assertEqual(features.get("nameDraft", False), expected[1])
 
-    def test_send_consent_is_local_and_separate_from_mount_enrollment(self):
+    def test_legacy_consent_never_triggers_a_background_send(self):
         with loader.mount_state.isolated_profile(self.root):
-            binding = loader.mount_binding(self.package, self.toolbar)
-            self.assertFalse(loader.mount_state.test_message_allowed(self.root))
-            self.assertFalse(loader.mount_state.claim_test_message(self.root, binding))
-            loader.mount_state.allow_test_message(self.root)
-            self.assertTrue(loader.mount_state.test_message_allowed(self.root))
-            self.assertFalse(loader.mount_state.test_message_allowed(self.root.parent / "another-profile"))
-            self.assertTrue(loader.mount_state.claim_test_message(self.root, binding))
-            self.assertFalse(loader.mount_state.claim_test_message(
-                self.root, loader.mount_binding(self.package, b"new toolbar")))
-            self.assertTrue(loader.mount_state.claim_test_message(self.root, binding, explicit_retry=True))
+            (self.root / "allow-compatibility-test-message").write_bytes(
+                b"Personal Skills isolated Skill compatibility message v1\n")
+        with (patch.object(loader, "run", return_value=self.evidence) as run,
+              patch.object(loader, "mount_status", return_value={"shouldProbe": True}),
+              patch.object(loader, "desktop_package")):
+            for prepare, mode, expected in ((True, "full", "full"), (False, None, "basic"),
+                                            (True, None, "basic"), (True, "basic", "basic")):
+                loader.auto_mount_check(self.package, self.project, wait=1, proxy_port=None,
+                                        prepare=prepare, check_mode=mode)
+                self.assertEqual(run.call_args.kwargs["check_mode"], expected)
+
+    def basic_status(self):
+        checks = {"session": "verified", "projects": 2, "sessionTransitions": 3, "draft": "verified",
+                  "draftMode": "name", "draftSkillConfirmed": True, "audit": "send-not-authorized"}
+        self.publish({"identity": loader.mount_binding(self.package, self.toolbar), "checkMode": "basic",
+                      "evidence": {**self.evidence, "acceptance": checks}})
+        return loader.mount_status(self.package, self.toolbar)
+
+    def test_first_live_call_survives_new_chat_race_and_restarts(self):
+        with patch.object(sys, "path", [str(Path(loader.__file__).resolve().parents[1]), *sys.path]):
+            from native_panel import NativePanel
+            from runtime import collector
+        status = self.basic_status()
+        features = status["capabilities"]
+        check = loader.CompatibilityCheck(self.project / "progress", self.package["build"], features)
+        panel = NativePanel(self.project / "usage", self.project / "home", audit_enabled=True)
+        self.addCleanup(panel.close)
+        with collector(endpoint_path="/test") as (url, events):
+            calls = loader.UsageEvents(events, status["observationBinding"], features, check, None)
+            self.assertEqual(check.view["observation"], "waiting")
+            def row(kind, chat="our-chat", turn="first"):
+                attrs = {"conversation.id": chat, "turn.id": turn, "skill.name": "sample",
+                         "skill.invocation_type": kind}
+                return {"eventName": "codex.skill_invocation", "attributes": [
+                    {"key": k, "value": {"stringValue": v}} for k, v in attrs.items()]}
+            def send(*rows):
+                conn = HTTPConnection(loader.urlsplit(url).netloc, timeout=3)
+                try:
+                    conn.request("POST", "/test", json.dumps(
+                        {"resourceLogs": [{"scopeLogs": [{"logRecords": rows}]}]}))
+                    self.assertEqual(conn.getresponse().status, 200)
+                finally:
+                    conn.close()
+                calls.drain(panel)
+            send(row("implicit", "other-chat"), row("self_report"), row("explicit", turn=" "),
+                 {**row("implicit"), "eventName": "unrelated"})
+            send(row("implicit"), row("implicit"))
+            self.assertFalse(check.active["audit"])
+            panel.thread = "our-chat"
+            panel.project = self.project
+            panel.audit_ids = {panel.thread}
+            panel.track_usage_scope()
+            calls.drain(panel)
+            self.assertTrue(check.active["audit"])
+            self.assertEqual(check.view["observation"], "observed")
+            self.assertEqual(len(panel.view.preferences.audit_rows()), 1)
+            request = {"days": 30, "reportScope": "project"}
+            self.assertEqual(panel.usage_report(request)["usageReport"]["skills"][0]["automatic"], 1)
+            send(row("explicit"))
+            skill = panel.usage_report(request)["usageReport"]["skills"][0]
+            self.assertEqual((skill["manual"], skill["automatic"], skill["count"]), (1, 0, 1))
+        restored = loader.mount_status(self.package, self.toolbar)
+        self.assertTrue(restored["capabilities"]["audit"])
+        self.assertFalse(loader.mount_state.acceptance_capabilities({"acceptance": restored["acceptance"]})["audit"])
+        self.assertTrue(self.basic_status()["capabilities"]["audit"])
+        receipt = next(loader.mount_receipt_root().glob("*.audit.json"))
+        self.assertNotIn("our-chat", receipt.read_text(encoding="utf-8"))
+        self.assertFalse(loader.mount_status(self.package, b"changed")["capabilities"]["audit"])
+        self.package["fullName"] = "different-package"
+        self.assertFalse(self.basic_status()["capabilities"]["audit"])
+
+    def test_observation_requires_active_collection_and_current_session_scope(self):
+        status = self.basic_status()
+        binding, features = status["observationBinding"], status["capabilities"]
+        check = loader.CompatibilityCheck(self.project / "progress", self.package["build"], features)
+        loader.UsageEvents(None, binding, features, check, "existing exporter")
+        self.assertEqual(check.view["observation"], "unavailable")
+        self.assertEqual(check.view["observationReason"], "existing exporter")
+        events = loader.Queue()
+        calls = loader.UsageEvents(events, binding, features, check, None)
+        panel = Mock(usage_chats={}, audit_ids={"known"})
+        row = {"conversation.id": "known", "turn.id": "first", "skill.name": "sample",
+               "skill.invocation_type": "explicit"}
+        events.put(row)
+        with patch.object(loader, "monotonic", return_value=1):
+            calls.drain(panel)
+        panel.usage_chats["known"] = ("known", "project")
+        with patch.object(loader, "monotonic", return_value=22):
+            calls.drain(panel)
+        panel.record_usage_event.assert_not_called()
+        self.assertFalse(features["audit"])
+        events.put({**row, "turn.id": "second"})
+        with patch.object(loader.mount_state, "save_observation", side_effect=OSError):
+            calls.drain(panel)
+        self.assertEqual(check.view["observation"], "unsaved")
+        self.assertFalse(loader.mount_status(self.package, self.toolbar)["capabilities"]["audit"])
+        events.put({**row, "turn.id": "third"})
+        calls.drain(panel)
+        self.assertEqual(check.view["observation"], "observed")
+        self.assertTrue(loader.mount_status(self.package, self.toolbar)["capabilities"]["audit"])
 
     def test_changed_installation_cannot_approve(self):
         with (patch.object(loader, "run", return_value=self.evidence),

@@ -1,5 +1,6 @@
 """Launch a disposable Codex desktop instance over a private Windows DevTools pipe."""
 
+from collections import deque
 from contextlib import ExitStack, contextmanager
 import argparse
 from base64 import b64decode
@@ -138,15 +139,20 @@ def mount_status(package, toolbar, *, simulation_root=None):
 
     root = simulation_root or mount_receipt_root()
     binding = mount_binding(package, toolbar)
-    attempt = mount_state.local_attempt(root, binding, ui_binding=ui_binding(binding, toolbar))
+    ui = ui_binding(binding, toolbar)
+    attempt = mount_state.local_attempt(root, binding, ui_binding=ui)
     profile = mount_state.local_root()
-    sending_allowed = mount_state.test_message_allowed(profile)
     if attempt and attempt.get("registered") is True and mount_state.mount_passed(attempt.get("evidence")):
         evidence = attempt["evidence"]
-        return {"build": build, "nativeEligible": True, "shouldProbe": False,
-                "automatic": True, "uiOnlyChange": attempt["identity"] != binding,
-                "capabilities": mount_state.acceptance_capabilities(evidence),
-                "testMessageAuthorized": sending_allowed, "acceptance": evidence.get("acceptance")}
+        features = mount_state.acceptance_capabilities(evidence)
+        status = {"build": build, "nativeEligible": True, "shouldProbe": False,
+                  "automatic": True, "uiOnlyChange": attempt["identity"] != binding,
+                  "capabilities": features, "acceptance": evidence.get("acceptance")}
+        if features["draft"] and not features["audit"]:
+            key = mount_state.observation_binding(binding, ui)
+            status["observationBinding"] = key
+            features["audit"] = mount_state.observation_verified(root, key)
+        return status
     prepared = (mount_state.ready(root) and mount_state.directory_is_local(profile.parent)
                 and mount_state.directory_is_local(profile))
     evidence = attempt.get("evidence") if attempt else None
@@ -726,6 +732,12 @@ class CompatibilityCheck:
         self.view = {"build": build, "phase": "idle", "capabilities": self.active, "installed": self.installed}
         self.deadline = 0
 
+    def observation(self, state, reason=None):
+        if state in ("observed", "unsaved"):
+            self.active = {**self.active, "audit": True}
+        self.view = {**self.view, "capabilities": self.active, "observation": state,
+                     "observationReason": reason}
+
     def update(self, action):
         if action == "settings" and self.installed:
             self.settings_request = token_hex(16)
@@ -744,16 +756,73 @@ class CompatibilityCheck:
         if action in ("basic", "full"):
             self.request = {"id": token_hex(16), "mode": action}
             self.deadline = monotonic() + 345
-            self.view = {"build": self.view["build"], "capabilities": self.active, "installed": self.installed,
-                         "phase": "running", "mode": action}
+            self.view = {**self.view, "phase": "running", "mode": action}
+            self.view.pop("result", None)
+            self.view.pop("restartError", None)
         elif action == "restart-now" and self.view["phase"] == "finished":
             return self.view["result"].get("restartNeeded") is True
         return False
 
 
+class UsageEvents:
+    """Consume only the live collector queue. Never use history to approve a new build."""
+
+    def __init__(self, events, binding, features, check, audit_status):
+        self.events = events
+        self.recorded = set()
+        self.early = deque(maxlen=128)
+        self.binding = binding if not features["audit"] else None
+        self.features = features
+        self.check = check
+        if check and events is None and (binding or features["audit"]):
+            check.observation("unavailable", audit_status or "本次启动已关闭调用采集。")
+        elif check and binding:
+            check.observation("observed" if features["audit"] else "waiting")
+
+    def drain(self, panel):
+        if self.events is None:
+            return
+        now = monotonic()
+        # A first turn can precede thread/read on the new-chat page.
+        for _ in range(len(self.early)):
+            expires, event = self.early.popleft()
+            if now < expires:
+                self.consume(panel, event, expires)
+        while True:
+            try:
+                event = self.events.get_nowait()
+            except Empty:
+                return
+            self.consume(panel, event, now + 20)
+
+    def consume(self, panel, event, expires):
+        key = (event["conversation.id"], event["turn.id"], event["skill.name"],
+               event["skill.invocation_type"], event.get("skill.plugin_id"))
+        if key in self.recorded:
+            return
+        if key[0] not in panel.usage_chats:
+            self.early.append((expires, event))
+            return
+        panel.record_usage_event(event)
+        self.recorded.add(key)
+        if key[0] in panel.audit_ids:
+            panel.next_scan = 0
+        if self.binding is not None:
+            try:
+                mount_state.save_observation(mount_receipt_root(), self.binding)
+            except (OSError, ValueError):
+                if self.check:
+                    self.check.observation("unsaved")
+            else:
+                self.binding = None
+                if self.check:
+                    self.check.observation("observed")
+            self.features["audit"] = True
+
+
 def run_linked(pipe, target, session, context, install, directory, *, cli_executable, hold, daily, result,
                features, events=None, audit_status=None, progress=None, reopen=None, source_path=None,
-               source_revision=None):
+               source_revision=None, observation_binding=None):
     panel_dir = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(panel_dir))
     from native_panel import NativePanel
@@ -772,28 +841,12 @@ def run_linked(pipe, target, session, context, install, directory, *, cli_execut
     applied = None
     sessions_seen = set()
     projects_seen = set()
-    recorded = set()
     reported = None
     invalid_layout_since = None
     next_source_check = monotonic() + 1
     check = CompatibilityCheck(progress, result["build"], features) if daily and progress else None
     sent_check = None
-
-    def drain_runtime_events():
-        if events is None:
-            return
-        while True:
-            try:
-                event = events.get_nowait()
-            except Empty:
-                return
-            key = (event["conversation.id"], event["turn.id"], event["skill.name"],
-                   event["skill.invocation_type"], event.get("skill.plugin_id"))
-            if key[0] in panel.usage_chats and key not in recorded:
-                panel.record_usage_event(event)
-                recorded.add(key)
-                if key[0] in panel.audit_ids:
-                    panel.next_scan = 0
+    calls = UsageEvents(events, observation_binding, features, check, audit_status)
 
     try:
         while monotonic() < deadline and pipe.process.poll() is None:
@@ -833,9 +886,6 @@ def run_linked(pipe, target, session, context, install, directory, *, cli_execut
                                   "未能确认 Codex 已退出。请处理退出提示后重试，或从托盘退出并手动打开 Codex。"}
                     if pipe.process.poll() is not None:
                         return
-                if sent_check is not check.view or not message.get("hasCompatibility"):
-                    if toolbar_api(pipe, session, context, "setCompatibility", check.view):
-                        sent_check = check.view
             layout = message.get("layout") or {}
             invalid = (layout.get("state") in {"ambiguous-composer", "unexpected-composer",
                                                "unexpected-layout", "foreign-toolbar"}
@@ -851,7 +901,10 @@ def run_linked(pipe, target, session, context, install, directory, *, cli_execut
             pending = message.get("request")
             panel.observe(observation)
             panel.track_usage_scope()
-            drain_runtime_events()
+            calls.drain(panel)
+            if check and (sent_check is not check.view or not message.get("hasCompatibility")):
+                if toolbar_api(pipe, session, context, "setCompatibility", check.view):
+                    sent_check = check.view
             note = None
             usage = None
             if pending is not None:
@@ -891,7 +944,7 @@ def run_linked(pipe, target, session, context, install, directory, *, cli_execut
                         applied = None
             result.update(backend={"skills": len(current["skills"]), "projects": len(projects_seen),
                                    "sessions": len(sessions_seen), "status": current["status"],
-                                   "observedCalls": len(recorded), "auditEnabled": current["auditEnabled"],
+                                   "observedCalls": len(calls.recorded), "auditEnabled": current["auditEnabled"],
                                    "lastAudit": current["audit"],
                                    "hostContext": message.get("hostContext"),
                                    "draftsVerified": result.get("draftsVerified", 0),
@@ -920,9 +973,9 @@ def run_linked(pipe, target, session, context, install, directory, *, cli_execut
         pass
     finally:
         panel.close()
-        drain_runtime_events()
+        calls.drain(panel)
         if "backend" in result:
-            result["backend"]["observedCalls"] = len(recorded)
+            result["backend"]["observedCalls"] = len(calls.recorded)
         if "removed" not in result:
             if pipe.process.poll() is None:
                 try:
@@ -1232,7 +1285,7 @@ def simulate_update(package, directory, wait):
 def run(directory, *, package, features, probe=False, candidate=False, screenshot=None, hold=8,
         wait=15, integrated=False, daily=False, progress=None, reopen=None, proxy_port=None,
         observe_skills=False, mount_check=False, profile=None, interactive=False,
-        toolbar_source=None, hot_reload=True, verify_acceptance=False, claim_test_message=None,
+        toolbar_source=None, hot_reload=True, verify_acceptance=False, observation_binding=None,
         check_mode=None, simulate_update=False):
     exe = Path(package["path"])
     build = package["build"]
@@ -1258,7 +1311,7 @@ def run(directory, *, package, features, probe=False, candidate=False, screensho
                 fixtures_ready = acceptance.prepare()
             except (Blocked, OSError, ValueError, KeyError, TypeError):
                 acceptance.checks["session"] = "fixture-setup-failed"
-            can_send = check_mode == "full" or (check_mode is None and mount_state.test_message_allowed(profile))
+            can_send = check_mode == "full"
             if fixtures_ready:
                 reopen = acceptance.threads[0]
                 features = {"mount": True, "session": True, "draft": True, "audit": False, "nameDraft": True}
@@ -1270,7 +1323,8 @@ def run(directory, *, package, features, probe=False, candidate=False, screensho
                         audit_events = events
                     except (ProbeError, OSError):
                         pass
-        if integrated and features["audit"] and (not daily or observe_skills):
+        passive = daily and observation_binding is not None and features["draft"] and features["session"]
+        if integrated and (features["audit"] or passive) and (not daily or observe_skills):
             sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
             from runtime import collector
             endpoint_path = f"/personal-skills-{token_hex(16)}/v1/logs"
@@ -1385,7 +1439,7 @@ def run(directory, *, package, features, probe=False, candidate=False, screensho
                             lambda expression: evaluate(pipe, session, context, expression),
                             lambda method, *args, **kwargs: toolbar_api(
                                 pipe, session, context, method, *args, **kwargs),
-                            audit_events, lambda: can_send, claim_test_message,
+                            audit_events, can_send,
                         )
                     except (Blocked, ProbeError, OSError, ValueError, KeyError, TypeError):
                         for check in ("session", "draft", "audit"):
@@ -1399,6 +1453,7 @@ def run(directory, *, package, features, probe=False, candidate=False, screensho
                 run_linked(pipe, target, session, context, install, directory,
                            cli_executable=cli_executable, hold=hold, daily=daily,
                            result=result, features=features, events=audit_events, audit_status=audit_status,
+                           observation_binding=observation_binding if passive else None,
                            progress=progress, reopen=reopen,
                            source_path=source_path if daily and hot_reload else None, source_revision=source_revision)
                 if daily and not result.get("removed") and pipe.process.poll() is None:
@@ -1473,22 +1528,20 @@ def run(directory, *, package, features, probe=False, candidate=False, screensho
 
 
 def auto_mount_check(package, directory, *, wait, proxy_port, prepare, allow_send=False, check_mode=None):
+    # Older versions saved ongoing consent. Only the current manual request can opt in.
+    check_mode = "full" if prepare and (allow_send or check_mode == "full") else "basic"
     root = mount_state.local_root()
     source_path = ROOT / "toolbar.js"
     toolbar = source_path.read_bytes()
     binding = mount_binding(package, toolbar)
     with mount_state.isolated_profile(root):
-        if allow_send:
-            mount_state.allow_test_message(root)
         if not prepare and not mount_status(package, toolbar)["shouldProbe"]:
             return {"build": package["build"], "state": "mount-check-skipped"}
         try:
             result = run(directory, package=package, features=mount_state.MOUNT_ONLY, integrated=True,
                          wait=wait, hold=0, proxy_port=proxy_port, mount_check=True, profile=root,
                          interactive=prepare, toolbar_source=toolbar, verify_acceptance=True,
-                         check_mode=check_mode,
-                         claim_test_message=lambda: check_mode == "full" or mount_state.claim_test_message(
-                             root, binding, explicit_retry=allow_send))
+                         check_mode=check_mode)
             desktop_package(package["fullName"])
             if mount_binding(package, source_path.read_bytes()) != binding:
                 raise ProbeError("验收期间加载器或工具栏发生变化。")
@@ -1554,7 +1607,7 @@ def main():
     parser.add_argument("--auto-mount", action="store_true", help="verify native mounting with enrolled isolated data")
     parser.add_argument("--prepare-auto-mount", action="store_true", help="open isolated data for manual sign-in")
     parser.add_argument("--allow-test-message", action="store_true",
-                        help="allow a fixed isolated test message on future compatibility checks")
+                        help="allow one fixed isolated test message for this manual check only")
     parser.add_argument("--schema-baseline", type=Path, help="compare the CLI schema with a prior export")
     parser.add_argument("--expected-package", help=argparse.SUPPRESS)
     parser.add_argument("--screenshot", type=Path, help="save only the toolbar and top edge of composer, without overwrite")
@@ -1616,6 +1669,7 @@ def main():
             else:
                 toolbar = None
                 hot_reload = True
+                observation_binding = None
                 if args.candidate:
                     features = {name: True for name in CAPABILITIES}
                 elif args.probe:
@@ -1626,6 +1680,7 @@ def main():
                     if not (status["nativeEligible"] or status.get("basicEligible")):
                         raise ProbeError(status["reason"])
                     features = status["capabilities"]
+                    observation_binding = status.get("observationBinding")
                     hot_reload = status["nativeEligible"]
                 else:
                     features = verified_capabilities(build)
@@ -1636,7 +1691,7 @@ def main():
                              integrated=args.integrated or args.daily, daily=args.daily, progress=args.progress,
                              reopen=args.reopen_thread, proxy_port=args.proxy_port,
                              observe_skills=args.daily and args.observe_skills is not False,
-                             toolbar_source=toolbar, hot_reload=hot_reload)
+                             toolbar_source=toolbar, hot_reload=hot_reload, observation_binding=observation_binding)
         except (ProbeError, OSError, ValueError, KeyError, TypeError) as exc:
             result = {"build": build, "state": "blocked", "reason": str(exc)}
             code = 2

@@ -48,7 +48,7 @@ $check = Add-SettingControl Button '检查更新' 22 231 104 34
 $release = Add-SettingControl Button '查看发布页' 136 231 112 34
 $save = Add-SettingControl Button '保存' 378 231 96 34
 $null = Add-SettingControl Label '设置只对当前 Windows 用户生效。手动检查不会安装更新。' 22 282 460 28
-$release.Add_Click({ Start-Process 'https://github.com/antipathy0/Codex-Skill-Control-Observability-Extension/releases/latest' })
+$release.Add_Click({ Start-Process 'https://github.com/antipathy0/CodexSkillBar/releases/latest' })
 $timer = [Windows.Forms.Timer]::new()
 $timer.Interval = 350
 $timer.Add_Tick({

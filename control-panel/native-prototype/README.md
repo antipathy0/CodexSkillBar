@@ -10,11 +10,13 @@
 
 ## 隔离诊断
 
-「更多 → 兼容性诊断」使用单独的客户端资料，首次登录后可重新诊断。基础诊断检查挂载、搜索、聊天与项目切换、草稿插入。选择「同时验证调用观测」将发送一条固定测试消息，核对 Skill 正文中的随机验收码及同轮显式事件。该选项仅对本次生效。
+「更多 → 兼容性诊断」使用单独的客户端资料，首次登录后可重新诊断。基础诊断检查挂载、搜索、聊天与项目切换、草稿插入。生效后，工具栏默认等待已识别聊天中的第一条 `codex.skill_invocation` 事件。手动和自动调用均可验证，历史记录、模型自报及填入草稿不计。已关闭采集或已有其他遥测配置时，本次跳过采集。
+
+「高级 · 完整诊断」会发送一条固定测试消息，核对 Skill 正文中的随机验收码及同轮显式事件。只对本次生效。旧版命令创建的持续授权文件会被忽略。
 
 诊断结果改变可用功能时，先保存工作并等待运行中的任务结束，再选「立即重启 Codex」并确认。启动器等待客户端正常退出后重开一次。退出超时或无法识别菜单时，请手动退出并重开。
 
-隔离资料保存在 `%USERPROFILE%\.personal-skills\NativeMount`。安装版验收记录位于 %USERPROFILE%\.personal-skills\SkillBar\native-mount，源码版位于 `control-panel/data/native-mount/`，绑定安装包标识与代码摘要。旧版命令写入的持续授权可通过移除隔离资料中的 `allow-compatibility-test-message` 撤销。
+隔离资料保存在 `%USERPROFILE%\.personal-skills\NativeMount`。安装版验收记录位于 `%USERPROFILE%\.personal-skills\SkillBar\native-mount`，源码版位于 `control-panel/data/native-mount/`。实际调用的验证结果独立保存在 `<构建号>.audit.json`，绑定安装包和代码摘要，仅在同一版本的基础诊断有效时使用。
 
 ## 可选启动方式
 

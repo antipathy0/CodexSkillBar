@@ -126,6 +126,7 @@
     .compatibility dl div { display: flex; justify-content: space-between; gap: 10px; padding: 6px 1px }
     .compatibility dd { font-size: 12px; color: var(--panel-muted) }
     .compatibility dd[data-passed] { color: var(--usage-auto); font-weight: 600 }
+    .compatibility dd[data-waiting] { color: light-dark(#8b5c10, #efc470) }
     .compatibility label { display: flex; align-items: start; gap: 7px; margin-block: 14px 0 }
     .compatibility label input { margin: 3px 0; accent-color: var(--panel-accent) }
     .compatibility [role=status] { margin-block: 12px; color: var(--panel-muted); line-height: 1.6 }
@@ -522,7 +523,7 @@
       <div><dt>Skill 草稿插入</dt><dd data-check="draft"></dd></div>
       <div><dt>调用观测</dt><dd data-check="audit"></dd></div>
     </dl>
-    <label><input type="checkbox">同时验证调用观测，允许在隔离聊天发送一条固定测试消息</label>
+    <label><input type="checkbox">高级 · 完整诊断（在隔离聊天发送一条测试消息，会消耗额度）</label>
     <p role="status"></p><footer></footer>`;
   checkDialog.querySelector("header").append(setIcon(localButton("", () => checkDialog.close()), "remove", "关闭诊断"));
   const fullCheck = checkDialog.querySelector("input");
@@ -586,22 +587,36 @@
     const finished = phase === "finished";
     const next = finished ? result.capabilities : null;
     const needsRestart = Boolean(result?.restartNeeded);
+    const live = view.observation;
+    const waiting = live === "waiting";
+    const observed = live === "observed" || live === "unsaved";
     checkButton.hidden = false;
     settingsButton.hidden = !view.installed;
-    checkLink.hidden = !running && !needsRestart && capabilities.audit;
+    checkLink.hidden = !running && !needsRestart && (capabilities.audit || Boolean(live));
     checkLink.textContent = running ? "诊断中…" : needsRestart ? "待重启" : "运行诊断";
     checkDialog.querySelector(".build").textContent = "Codex " + build;
     for (const field of checkDialog.querySelectorAll("[data-check]")) {
       const key = field.dataset.check;
-      const skipped = key === "audit" && mode === "basic";
-      const passed = Boolean((finished ? next : capabilities)?.[key]);
+      const audit = key === "audit";
+      const basic = audit && mode === "basic";
+      let passed = Boolean((finished ? next : capabilities)?.[key]);
       let label = passed ? "已启用" : "待验证";
-      if (running) label = skipped ? "本次跳过" : "检测中…";
-      if (finished) label = skipped ? "本次跳过" : passed ? "通过" : "未通过";
+      if (running) label = basic ? "等待基础诊断" : "检测中…";
+      if (finished) label = passed ? "通过" : "未通过";
+      if (audit && !running && (!finished || basic || (observed && !next?.audit))) {
+        passed = capabilities.audit && live !== "unavailable";
+        if (needsRestart && next?.draft && !passed) label = "重启后等待调用";
+        else if (live === "unavailable") label = "本次未采集";
+        else if (observed) label = "通过（实际调用）";
+        else if (waiting) label = "等待首次调用";
+        else label = passed ? "已启用" : "待验证";
+      }
       field.textContent = label;
-      field.toggleAttribute("data-passed", passed && !running && !(finished && skipped));
+      field.toggleAttribute("data-passed", passed && !running);
+      field.toggleAttribute("data-waiting", label === "等待首次调用");
     }
     let message = "将在隔离窗口检查挂载、聊天切换和草稿插入。首次使用请在该窗口登录，随后重新诊断。";
+    if (phase === "idle") message += " 基础诊断不发送消息。";
     if (running) message = "正在检查隔离窗口。可以关闭此面板，稍后从「更多」查看结果。";
     if (phase === "timeout") message = "等待诊断结果超时，请确认隔离窗口已登录并重试。";
     if (finished) {
@@ -614,6 +629,13 @@
       else message = mode === "full" ? "完整诊断通过。" : "基础诊断通过。";
       if (needsRestart) message += " 重启 Codex 后应用结果。";
       if (restartError) message = restartError;
+    }
+    if (!running && !needsRestart && (phase === "idle" || (finished && next?.draft && (mode === "basic" || (observed && !next.audit))))) {
+      if (waiting) message = "正常聊天中首次手动或自动调用 Skill 后，工具栏会自动验证并计入统计，无需发送测试消息。";
+      if (observed) message = live === "unsaved"
+        ? "已记录调用，验证结果未能保存。下次调用时会重试。"
+        : "已收到实际调用事件，调用观测已通过。无需再运行完整诊断。";
+      if (live === "unavailable") message = view.observationReason;
     }
     checkDialog.querySelector("[role=status]").textContent = message;
     if (restartError && !checkDialog.open && checkDialog.isConnected) checkDialog.showModal();
@@ -1233,9 +1255,10 @@
     const collecting = Boolean(state?.auditEnabled);
     auditDetails.hidden = !state?.scope;
     auditSummary.textContent = latest ? "最近一轮" : "调用记录";
-    auditStatus.hidden = observed && collecting;
+    const waiting = compatibility?.observation === "waiting";
+    auditStatus.hidden = observed && collecting && !waiting;
     auditStatus.textContent = collecting
-      ? "等待当前聊天的 Skill 调用事件。"
+      ? waiting ? "等待首次 Skill 调用，收到后自动验证并计入统计。" : "等待当前聊天的 Skill 调用事件。"
       : state?.auditStatus || "本次启动未开启 Skill 调用事件采集。";
     auditItems.hidden = !evidence.length;
     const turns = new Map();

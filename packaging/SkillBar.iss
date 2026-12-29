@@ -1,5 +1,5 @@
 #define ProductName "Codex Skill Bar"
-#define ProductUrl "https://github.com/antipathy0/Codex-Skill-Control-Observability-Extension"
+#define ProductUrl "https://github.com/antipathy0/CodexSkillBar"
 #define Launcher "dist\CodexSkillBar.exe"
 
 [Setup]
@@ -40,8 +40,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "chinesesimp"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
 [Messages]
-english.WelcomeLabel2=This extension adds a Skill toolbar to the Microsoft Store version of Codex. Python is included.%n%nExit Codex from the system tray before using the new shortcut. The original shortcut stays unchanged. Local usage recording is enabled after verification. The Start menu also includes an option without recording.
-chinesesimp.WelcomeLabel2=在 Microsoft Store 版 Codex 中搜索和调用 Skill，查看调用记录。安装包已包含 Python。%n%n使用新快捷方式前，请从托盘退出 Codex。原有入口保持不变。验证通过后默认在本机记录调用，也可从开始菜单选择不采集的入口。
+english.WelcomeLabel2=This extension adds a Skill toolbar to the Microsoft Store version of Codex. Python is included.%n%nExit Codex from the system tray before using the new shortcut. After the basic check, your first Skill call verifies local recording. The Start menu also includes an option without recording.
+chinesesimp.WelcomeLabel2=在 Microsoft Store 版 Codex 中搜索和调用 Skill，查看调用记录。安装包已包含 Python。%n%n使用新快捷方式前，请从托盘退出 Codex。基础诊断生效后，首次调用 Skill 会自动验证并在本机记录。也可从开始菜单选择不采集的入口。
 
 [CustomMessages]
 english.Diagnostics=Compatibility check

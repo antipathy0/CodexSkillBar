@@ -1,6 +1,6 @@
 # Windows 客户端兼容性
 
-v0.2.0 已通过 [Windows Build #15](https://github.com/antipathy0/Codex-Skill-Control-Observability-Extension/actions/runs/50034305007) 的自动化测试，包括安装、重装和卸载。该流程跳过真实 Codex 客户端，具体挂载与调用观测能力请在本机诊断。
+v0.2.0 已通过 [Windows Build #15](https://github.com/antipathy0/CodexSkillBar/actions/runs/50034305007) 的自动化测试，包括安装、重装和卸载。该流程跳过真实 Codex 客户端，具体挂载与调用观测能力请在本机诊断。
 
 v0.1.0 安装版使用 26.1209.5187.0 在隔离窗口复测了六分类、搜索、诊断、正常退出与重开、项目切换和草稿插入。本次未发送消息。下表的调用观测结果来自此前的源码版测试。
 
@@ -19,6 +19,6 @@ v0.1.0 安装版使用 26.1209.5187.0 在隔离窗口复测了六分类、搜索
 & .\control-panel\native-prototype\Launch.ps1 -MountStatus
 ```
 
-- 隔离诊断验证显式调用，无法据此判断自动调用的触发词。
+- v0.2.1 起，日常调用验证确认本机可以采集并记录实际调用事件。可选的完整诊断还会核对测试 Skill 正文中的验收码和同轮显式事件。两种方式都无法确定自动调用的触发词。
 - 更新器自动重开 Codex 时，启动参数或时机可能使监听器跳过本次启动。完全退出后从项目启动器重新打开。
 - 更多操作见[启动与诊断](control-panel/native-prototype/README.md)。

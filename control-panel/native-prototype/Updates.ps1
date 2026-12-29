@@ -1,6 +1,6 @@
 ﻿param([switch]$Automatic, [switch]$CheckOnly)
 $ErrorActionPreference = 'Stop'
-$repository = 'antipathy0/Codex-Skill-Control-Observability-Extension'
+$repository = 'antipathy0/CodexSkillBar'
 $preferences = 'HKEY_CURRENT_USER\Software\CodexSkillBar'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $binary = Join-Path $root 'dist\CodexSkillBar.exe'
