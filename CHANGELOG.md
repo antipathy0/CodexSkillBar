@@ -5,6 +5,7 @@
 - 基础诊断生效后，日常聊天首次手动或自动调用 Skill 即可验证调用观测。首次调用计入统计，验证完成无需再次重启。
 - 完整诊断改为高级选项。只有本次主动选择才会发送一条测试消息，旧版授权不再生效。
 - 更新检查兼容手动发布的 `CodexSkillBar-v0.2.0` 标签。
+- 更新入口切换到更名后的 CodexSkillBar 仓库，自动发布通过仓库 ID 核对来源。
 - 推送与 `VERSION` 匹配的新版本标签时，GitHub Actions 自动发布安装包、SHA-256 校验文件和本版更新说明。
 
 ## 0.2.0
@@ -15,7 +16,7 @@
 
 ## 0.1.0 · 2026-12-15
 
-此版标签早于安装脚本提交，构建安装版请使用[对应源码 63f3194](https://github.com/antipathy0/Codex-Skill-Control-Observability-Extension/tree/63f3194e26d357d5965505a565ca1b2678e4f9a0)。
+此版标签早于安装脚本提交，构建安装版请使用[对应源码 63f3194](https://github.com/antipathy0/CodexSkillBar/tree/63f3194e26d357d5965505a565ca1b2678e4f9a0)。
 
 - 提供 Windows x64 用户级安装包和简体中文、英文安装向导。内置 Python 与 PyYAML，主程序改名为 CodexSkillBar.exe。
 - 开始菜单提供日用、不采集和兼容性诊断入口。升级与卸载保留用户数据。

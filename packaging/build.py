@@ -49,7 +49,7 @@ def prepare(payload, launcher):
         shutil.copyfile(launcher if relative == LAUNCHER else ROOT / relative, target)
     readme = payload / "README.md"
     readme.write_text(readme.read_text(encoding="utf-8").replace(
-        "(packaging/README.md)", "(https://github.com/antipathy0/Codex-Skill-Control-Observability-Extension/tree/main/packaging)"),
+        "(packaging/README.md)", "(https://github.com/antipathy0/CodexSkillBar/tree/main/packaging)"),
         encoding="utf-8", newline="\n")
     runtime = payload / "runtime"
     for spec in (PYTHON, YAML):

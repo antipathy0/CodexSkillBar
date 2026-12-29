@@ -1,6 +1,6 @@
 # Windows 客户端兼容性
 
-v0.2.0 已通过 [Windows Build #15](https://github.com/antipathy0/Codex-Skill-Control-Observability-Extension/actions/runs/50034305007) 的自动化测试，包括安装、重装和卸载。该流程跳过真实 Codex 客户端，具体挂载与调用观测能力请在本机诊断。
+v0.2.0 已通过 [Windows Build #15](https://github.com/antipathy0/CodexSkillBar/actions/runs/50034305007) 的自动化测试，包括安装、重装和卸载。该流程跳过真实 Codex 客户端，具体挂载与调用观测能力请在本机诊断。
 
 v0.1.0 安装版使用 26.1209.5187.0 在隔离窗口复测了六分类、搜索、诊断、正常退出与重开、项目切换和草稿插入。本次未发送消息。下表的调用观测结果来自此前的源码版测试。
 

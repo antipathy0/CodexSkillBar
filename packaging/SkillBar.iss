@@ -1,5 +1,5 @@
 #define ProductName "Codex Skill Bar"
-#define ProductUrl "https://github.com/antipathy0/Codex-Skill-Control-Observability-Extension"
+#define ProductUrl "https://github.com/antipathy0/CodexSkillBar"
 #define Launcher "dist\CodexSkillBar.exe"
 
 [Setup]

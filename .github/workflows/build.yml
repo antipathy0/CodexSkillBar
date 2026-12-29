@@ -73,7 +73,7 @@ jobs:
 
   sign:
     needs: build
-    if: github.repository == 'antipathy0/Codex-Skill-Control-Observability-Extension' && github.event_name == 'push' && github.ref_type == 'tag' && github.ref_protected && vars.SIGNPATH_ENABLED == 'true'
+    if: github.repository_id == '1490846981' && github.event_name == 'push' && github.ref_type == 'tag' && github.ref_protected && vars.SIGNPATH_ENABLED == 'true'
     runs-on: windows-latest
     environment: signing
     timeout-minutes: 145
@@ -143,7 +143,7 @@ jobs:
     needs: [build, sign]
     # A disabled signing job is expected. Never fall back if signing was requested.
     if: >-
-      !cancelled() && github.repository == 'antipathy0/Codex-Skill-Control-Observability-Extension' &&
+      !cancelled() && github.repository_id == '1490846981' &&
       github.event_name == 'push' && github.ref_type == 'tag' && needs.build.result == 'success' &&
       ((vars.SIGNPATH_ENABLED != 'true' && needs.sign.result == 'skipped') ||
        (vars.SIGNPATH_ENABLED == 'true' && needs.sign.result == 'success'))
